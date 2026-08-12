@@ -1,69 +1,26 @@
-// Enhanced PDF.js implementation with zoom functionality and high quality rendering
-document.addEventListener('DOMContentLoaded', () => {
-    // grab the thumbnail container
-    const thumbContainer = document.getElementById('pdf-preview');
-    if (!thumbContainer) {
-      console.error('No element with id="pdf-preview" found.');
-      return;
-    }
-  
-    // read the URL from the HTML attribute
-    const pdfUrl = thumbContainer.getAttribute('data-pdf-url');
-    if (!pdfUrl) {
-      console.error('Missing data-pdf-url on #pdf-preview');
-      return;
-    }
-  
-    // now load the PDF
-    pdfjsLib.getDocument({
-      url: pdfUrl,
-      cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/cmaps/',
-      cMapPacked: true
-    }).promise
-    .then(/* … */)
-    .catch(err => {
-      console.error('Error loading PDF:', err);
-      // …
-    });
-  });
-  
-// 1. PDF.js worker
+// 1. PDF.js worker setup
 pdfjsLib.GlobalWorkerOptions.workerSrc = 
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
 
+// Global variables
 let pdfDoc = null,
     currentPage = 1,
     pageRendering = false,
     pageNumPending = null,
     renderTask = null,
     scale = 1.5,
-    modalScale = 1.5; // Default scale for modal view
+    modalScale = 1.5;
 
-// 2. Create two canvases
-const thumbContainer = document.getElementById('pdf-preview');
-const thumbCanvas    = document.createElement('canvas');
-const thumbCtx       = thumbCanvas.getContext('2d');
-thumbContainer.appendChild(thumbCanvas);
+// DOM elements will be initialized in DOMContentLoaded
+let thumbCanvas, thumbCtx, modalCanvas, modalCtx;
+let prevBtn, nextBtn, currentPageDisplay, totalPagesDisplay;
+let modalPrevBtn, modalNextBtn, modalCurrentPageDisplay, modalTotalPagesDisplay;
+let thumbWrapper, pdfModal, closeBtn;
 
-const modalContainer = document.getElementById('modal-pdf-preview');
-const modalCanvas    = document.createElement('canvas');
-const modalCtx       = modalCanvas.getContext('2d');
-modalContainer.appendChild(modalCanvas);
-
-// 3. Controls — thumbnail
-const prevBtn           = document.getElementById('prev-page');
-const nextBtn           = document.getElementById('next-page');
-const currentPageDisplay= document.getElementById('current-page');
-const totalPagesDisplay = document.getElementById('total-pages');
-
-//    Controls — modal
-const modalPrevBtn           = document.getElementById('modal-prev-page');
-const modalNextBtn           = document.getElementById('modal-next-page');
-const modalCurrentPageDisplay= document.getElementById('modal-current-page');
-const modalTotalPagesDisplay = document.getElementById('modal-total-pages');
-
-// 4. Enhanced render helper with high quality and zoom support
+// 2. Enhanced render helper with high quality and zoom support
 function renderPage(num, canvas, ctx, pageNumEl, totalPagesEl, prevEl, nextEl, isModal = false) {
+  if (!canvas || !ctx || !pdfDoc) return;
+  
   // Cancel any in-flight render
   if (renderTask) renderTask.cancel();
   pageRendering = true;
@@ -157,75 +114,7 @@ function queueRenderPage(num, canvas, ctx, pageNumEl, totalPagesEl, prevEl, next
   else renderPage(num, canvas, ctx, pageNumEl, totalPagesEl, prevEl, nextEl, isModal);
 }
 
-// 5. Load PDF with error handling
-document.addEventListener('DOMContentLoaded', () => {
-  
-    // grab the URL from your HTML
-  const thumbContainer = document.getElementById('pdf-preview');
-  const pdfUrl = thumbContainer.dataset.pdfUrl;
-  
-  // Show loading indicator
-  thumbCtx.font = '16px Arial';
-  thumbCtx.fillText('Loading PDF...', 20, 50);
-  
-  pdfjsLib.getDocument({
-    url: pdfUrl,
-    cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/cmaps/',
-    cMapPacked: true
-  }).promise
-    .then(pdf => {
-      pdfDoc = pdf;
-      totalPagesDisplay.textContent = pdf.numPages;
-      modalTotalPagesDisplay.textContent = pdf.numPages;
-      renderPage(currentPage, thumbCanvas, thumbCtx,
-                 currentPageDisplay, totalPagesDisplay, prevBtn, nextBtn);
-    })
-    .catch(err => {
-      console.error('Error loading PDF:', err);
-      thumbCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
-      thumbCtx.font = '16px Arial';
-      thumbCtx.fillText('Error loading PDF', 20, 50);
-    });
-});
-
-// 6. Thumbnail controls
-prevBtn.addEventListener('click', () => {
-  if (currentPage > 1) {
-    currentPage--;
-    queueRenderPage(currentPage, thumbCanvas, thumbCtx,
-                    currentPageDisplay, totalPagesDisplay, prevBtn, nextBtn);
-  }
-});
-
-nextBtn.addEventListener('click', () => {
-  if (currentPage < pdfDoc.numPages) {
-    currentPage++;
-    queueRenderPage(currentPage, thumbCanvas, thumbCtx,
-                    currentPageDisplay, totalPagesDisplay, prevBtn, nextBtn);
-  }
-});
-
-// 7. Modal controls with zoom
-// 7.1 Page navigation
-modalPrevBtn.addEventListener('click', () => {
-  if (currentPage > 1) {
-    currentPage--;
-    queueRenderPage(currentPage, modalCanvas, modalCtx,
-                    modalCurrentPageDisplay, modalTotalPagesDisplay,
-                    modalPrevBtn, modalNextBtn, true);
-  }
-});
-
-modalNextBtn.addEventListener('click', () => {
-  if (currentPage < pdfDoc.numPages) {
-    currentPage++;
-    queueRenderPage(currentPage, modalCanvas, modalCtx,
-                    modalCurrentPageDisplay, modalTotalPagesDisplay,
-                    modalPrevBtn, modalNextBtn, true);
-  }
-});
-
-// 7.2 Zoom controls
+// 3. Create zoom controls
 function createZoomControls() {
   const zoomControls = document.createElement('div');
   zoomControls.className = 'zoom-controls';
@@ -249,7 +138,10 @@ function createZoomControls() {
   zoomControls.appendChild(zoomResetBtn);
   zoomControls.appendChild(zoomInBtn);
   
-  document.querySelector('.modal-controls').appendChild(zoomControls);
+  const modalControls = document.querySelector('.modal-controls');
+  if (modalControls) {
+    modalControls.appendChild(zoomControls);
+  }
   
   // Zoom events
   zoomInBtn.addEventListener('click', () => {
@@ -272,109 +164,215 @@ function createZoomControls() {
   
   zoomResetBtn.addEventListener('click', () => {
     // Reset to fit-to-container scale
-    modalScale = 1.5; // This will trigger the auto-fit in renderPage
+    modalScale = 1.5;
     queueRenderPage(currentPage, modalCanvas, modalCtx,
                     modalCurrentPageDisplay, modalTotalPagesDisplay,
                     modalPrevBtn, modalNextBtn, true);
   });
 }
 
-// Create zoom controls on page load
-document.addEventListener('DOMContentLoaded', createZoomControls);
-
-// 8. Open/close modal with improved interaction
-const thumbWrapper = document.querySelector('.clickable-preview');
-const pdfModal = document.getElementById('pdf-modal');
-const closeBtn = document.querySelector('.close-modal');
-
-thumbWrapper.addEventListener('click', () => {
-  pdfModal.style.display = 'flex';
-  // Reset zoom scale for new modal open
-  modalScale = 1.5;
-  // Pass isModal=true flag to render properly for the modal
-  queueRenderPage(currentPage, modalCanvas, modalCtx,
-                  modalCurrentPageDisplay, modalTotalPagesDisplay,
-                  modalPrevBtn, modalNextBtn, true);
+// 4. MAIN: All initialization happens inside DOMContentLoaded
+document.addEventListener('DOMContentLoaded', () => {
   
-  // Prevent body scrolling when modal is open
-  document.body.style.overflow = 'hidden';
-});
-
-closeBtn.addEventListener('click', () => {
-  pdfModal.style.display = 'none';
-  // Re-enable body scrolling
-  document.body.style.overflow = '';
-});
-
-// Close on click outside modal content
-pdfModal.addEventListener('click', (e) => {
-  if (e.target === pdfModal) {
-    pdfModal.style.display = 'none';
-    document.body.style.overflow = '';
+  // Get all DOM elements
+  const thumbContainer = document.getElementById('pdf-preview');
+  if (!thumbContainer) {
+    console.error('PDF preview container not found');
+    return;
   }
-});
-
-// Handle window resize to refit PDF in modal
-window.addEventListener('resize', () => {
-  if (pdfModal.style.display === 'flex') {
-    // Only reset scale if it's close to default (user hasn't zoomed much)
-    if (Math.abs(modalScale - 1.5) < 0.1) {
-      modalScale = 1.5;
+  
+  const modalContainer = document.getElementById('modal-pdf-preview');
+  if (!modalContainer) {
+    console.error('Modal preview container not found');
+    return;
+  }
+  
+  // Create canvases
+  thumbCanvas = document.createElement('canvas');
+  thumbCtx = thumbCanvas.getContext('2d');
+  thumbContainer.appendChild(thumbCanvas);
+  
+  modalCanvas = document.createElement('canvas');
+  modalCtx = modalCanvas.getContext('2d');
+  modalContainer.appendChild(modalCanvas);
+  
+  // Get control buttons
+  prevBtn = document.getElementById('prev-page');
+  nextBtn = document.getElementById('next-page');
+  currentPageDisplay = document.getElementById('current-page');
+  totalPagesDisplay = document.getElementById('total-pages');
+  
+  modalPrevBtn = document.getElementById('modal-prev-page');
+  modalNextBtn = document.getElementById('modal-next-page');
+  modalCurrentPageDisplay = document.getElementById('modal-current-page');
+  modalTotalPagesDisplay = document.getElementById('modal-total-pages');
+  
+  // Get modal elements
+  thumbWrapper = document.querySelector('.clickable-preview');
+  pdfModal = document.getElementById('pdf-modal');
+  closeBtn = document.querySelector('.close-modal');
+  
+  if (!thumbWrapper || !pdfModal || !closeBtn) {
+    console.error('Modal elements not found');
+    return;
+  }
+  
+  // Get PDF URL and load
+  const pdfUrl = thumbContainer.getAttribute('data-pdf-url');
+  if (!pdfUrl) {
+    console.error('Missing data-pdf-url attribute');
+    return;
+  }
+  
+  // Show loading indicator
+  thumbCtx.font = '16px Arial';
+  thumbCtx.fillStyle = '#333';
+  thumbCtx.fillText('Loading PDF...', 20, 50);
+  
+  // Load the PDF document
+  pdfjsLib.getDocument({
+    url: pdfUrl,
+    cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/cmaps/',
+    cMapPacked: true,
+    withCredentials: false
+  }).promise
+    .then(pdf => {
+      pdfDoc = pdf;
+      totalPagesDisplay.textContent = pdf.numPages;
+      modalTotalPagesDisplay.textContent = pdf.numPages;
+      renderPage(currentPage, thumbCanvas, thumbCtx,
+                 currentPageDisplay, totalPagesDisplay, prevBtn, nextBtn);
+    })
+    .catch(err => {
+      console.error('Error loading PDF:', err);
+      thumbCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+      thumbCtx.font = '16px Arial';
+      thumbCtx.fillStyle = '#d00';
+      thumbCtx.fillText('Error loading PDF', 20, 50);
+    });
+  
+  // Setup thumbnail controls
+  prevBtn.addEventListener('click', () => {
+    if (currentPage > 1) {
+      currentPage--;
+      queueRenderPage(currentPage, thumbCanvas, thumbCtx,
+                      currentPageDisplay, totalPagesDisplay, prevBtn, nextBtn);
     }
+  });
+  
+  nextBtn.addEventListener('click', () => {
+    if (currentPage < pdfDoc.numPages) {
+      currentPage++;
+      queueRenderPage(currentPage, thumbCanvas, thumbCtx,
+                      currentPageDisplay, totalPagesDisplay, prevBtn, nextBtn);
+    }
+  });
+  
+  // Setup modal controls
+  modalPrevBtn.addEventListener('click', () => {
+    if (currentPage > 1) {
+      currentPage--;
+      queueRenderPage(currentPage, modalCanvas, modalCtx,
+                      modalCurrentPageDisplay, modalTotalPagesDisplay,
+                      modalPrevBtn, modalNextBtn, true);
+    }
+  });
+  
+  modalNextBtn.addEventListener('click', () => {
+    if (currentPage < pdfDoc.numPages) {
+      currentPage++;
+      queueRenderPage(currentPage, modalCanvas, modalCtx,
+                      modalCurrentPageDisplay, modalTotalPagesDisplay,
+                      modalPrevBtn, modalNextBtn, true);
+    }
+  });
+  
+  // Create zoom controls
+  createZoomControls();
+  
+  // Open modal on thumbnail click
+  thumbWrapper.addEventListener('click', () => {
+    pdfModal.style.display = 'flex';
+    modalScale = 1.5;
     queueRenderPage(currentPage, modalCanvas, modalCtx,
                     modalCurrentPageDisplay, modalTotalPagesDisplay,
                     modalPrevBtn, modalNextBtn, true);
-  }
-});
-
-// 9. Add keyboard navigation support
-document.addEventListener('keydown', (e) => {
-  if (pdfModal.style.display === 'flex') {
-    switch(e.key) {
-      case 'Escape':
-        pdfModal.style.display = 'none';
-        document.body.style.overflow = '';
-        break;
-      case 'ArrowLeft':
-        if (currentPage > 1) {
-          currentPage--;
-          queueRenderPage(currentPage, modalCanvas, modalCtx,
-                          modalCurrentPageDisplay, modalTotalPagesDisplay,
-                          modalPrevBtn, modalNextBtn, true);
-        }
-        break;
-      case 'ArrowRight':
-        if (currentPage < pdfDoc.numPages) {
-          currentPage++;
-          queueRenderPage(currentPage, modalCanvas, modalCtx,
-                          modalCurrentPageDisplay, modalTotalPagesDisplay,
-                          modalPrevBtn, modalNextBtn, true);
-        }
-        break;
-      case '+':
-        if (modalScale < 4) {
-          modalScale *= 1.25;
-          queueRenderPage(currentPage, modalCanvas, modalCtx,
-                          modalCurrentPageDisplay, modalTotalPagesDisplay,
-                          modalPrevBtn, modalNextBtn, true);
-        }
-        break;
-      case '-':
-        if (modalScale > 0.5) {
-          modalScale *= 0.8;
-          queueRenderPage(currentPage, modalCanvas, modalCtx,
-                          modalCurrentPageDisplay, modalTotalPagesDisplay,
-                          modalPrevBtn, modalNextBtn, true);
-        }
-        break;
-      case '0':
-        modalScale = 1.5;
-        queueRenderPage(currentPage, modalCanvas, modalCtx,
-                        modalCurrentPageDisplay, modalTotalPagesDisplay,
-                        modalPrevBtn, modalNextBtn, true);
-        break;
+    document.body.style.overflow = 'hidden';
+  });
+  
+  // Close modal
+  closeBtn.addEventListener('click', () => {
+    pdfModal.style.display = 'none';
+    document.body.style.overflow = '';
+  });
+  
+  // Close on click outside modal content
+  pdfModal.addEventListener('click', (e) => {
+    if (e.target === pdfModal) {
+      pdfModal.style.display = 'none';
+      document.body.style.overflow = '';
     }
-  }
+  });
+  
+  // Handle window resize
+  window.addEventListener('resize', () => {
+    if (pdfModal.style.display === 'flex') {
+      if (Math.abs(modalScale - 1.5) < 0.1) {
+        modalScale = 1.5;
+      }
+      queueRenderPage(currentPage, modalCanvas, modalCtx,
+                      modalCurrentPageDisplay, modalTotalPagesDisplay,
+                      modalPrevBtn, modalNextBtn, true);
+    }
+  });
+  
+  // Keyboard navigation support
+  document.addEventListener('keydown', (e) => {
+    if (pdfModal.style.display === 'flex') {
+      switch(e.key) {
+        case 'Escape':
+          pdfModal.style.display = 'none';
+          document.body.style.overflow = '';
+          break;
+        case 'ArrowLeft':
+          if (currentPage > 1) {
+            currentPage--;
+            queueRenderPage(currentPage, modalCanvas, modalCtx,
+                            modalCurrentPageDisplay, modalTotalPagesDisplay,
+                            modalPrevBtn, modalNextBtn, true);
+          }
+          break;
+        case 'ArrowRight':
+          if (currentPage < pdfDoc.numPages) {
+            currentPage++;
+            queueRenderPage(currentPage, modalCanvas, modalCtx,
+                            modalCurrentPageDisplay, modalTotalPagesDisplay,
+                            modalPrevBtn, modalNextBtn, true);
+          }
+          break;
+        case '+':
+          if (modalScale < 4) {
+            modalScale *= 1.25;
+            queueRenderPage(currentPage, modalCanvas, modalCtx,
+                            modalCurrentPageDisplay, modalTotalPagesDisplay,
+                            modalPrevBtn, modalNextBtn, true);
+          }
+          break;
+        case '-':
+          if (modalScale > 0.5) {
+            modalScale *= 0.8;
+            queueRenderPage(currentPage, modalCanvas, modalCtx,
+                            modalCurrentPageDisplay, modalTotalPagesDisplay,
+                            modalPrevBtn, modalNextBtn, true);
+          }
+          break;
+        case '0':
+          modalScale = 1.5;
+          queueRenderPage(currentPage, modalCanvas, modalCtx,
+                          modalCurrentPageDisplay, modalTotalPagesDisplay,
+                          modalPrevBtn, modalNextBtn, true);
+          break;
+      }
+    }
+  });
 });
-
-
